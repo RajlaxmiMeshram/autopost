@@ -1,0 +1,20 @@
+# Environment / secrets
+.env
+.earnon_secret
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime data
+downloader.db
+downloader.db-journal
+downloads/
+*.log
+
+# OS/editor
+.DS_Store
+*.swp

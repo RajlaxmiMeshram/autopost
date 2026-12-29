@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Autopost Downloader</title>
+  <link rel="stylesheet" href="/static/style.css?v=3" />
+</head>
+<body>
+  <div class="page-bg"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" width="22" height="22">
+            <path d="M12 3v10m0 0 4-4m-4 4-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M5 17v1a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <p class="eyebrow">Video operations</p>
+          <h1>Autopost Downloader</h1>
+          <p class="subtle">Monitor channels, download videos, and track storage in one place.</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="env-pill" id="envPill" title="Environment">
+          <span class="dot" id="envDot"></span>
+          <span id="envLabel">loading…</span>
+        </div>
+        <button class="btn btn-ghost" id="refreshBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M20 12a8 8 0 0 0-13.66-5.66L4 9m0 3a8 8 0 0 0 13.66 5.66L20 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <section class="stats" aria-label="Summary">
+      <div class="stat-card">
+        <div class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="1.7"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+        <div><p class="stat-label">Accounts</p><p class="stat-value" id="statAccounts">0</p><p class="stat-meta" id="statAccountsMeta">0 active</p></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon green"><svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div><p class="stat-label">Downloads</p><p class="stat-value" id="statDownloads">0</p><p class="stat-meta" id="statDownloadsMeta">0 successful</p></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon amber"><svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M4 7v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H6a2 2 0 0 0-2 2Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+        <div><p class="stat-label">Storage</p><p class="stat-value" id="statStorage">Local</p><p class="stat-meta" id="statStorageMeta">Dev mode</p></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon slate"><svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M12 8v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.7"/></svg></div>
+        <div><p class="stat-label">Activity</p><p class="stat-value" id="statActivity">0</p><p class="stat-meta" id="statHealthMeta">Scheduler running</p></div>
+      </div>
+    </section>
+
+    <main class="grid">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-kicker">Add source</p>
+            <h2>Monitor a YouTube channel</h2>
+            <p class="panel-sub">New uploads are checked automatically on the configured interval.</p>
+          </div>
+        </div>
+        <form id="accountForm" class="form">
+          <label class="field">
+            <span>Channel handle or URL</span>
+            <input type="text" name="handle" placeholder="@channelhandle or https://www.youtube.com/@channel/videos" required />
+          </label>
+          <div class="form-row">
+            <label class="field">
+              <span>Quality</span>
+              <select name="quality">
+                <option value="best" selected>Best available</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Check interval (minutes)</span>
+              <input type="number" name="interval_minutes" min="15" max="1440" value="30" required />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit" id="addAccountBtn">Add account</button>
+            <p class="form-hint">Min 15 min, max 1440 min.</p>
+          </div>
+        </form>
+        <div id="accountMsg" class="msg" role="status" aria-live="polite"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-kicker">One-off</p>
+            <h2>Manual download</h2>
+            <p class="panel-sub">Download a single video URL now (YouTube, Instagram, Facebook, fb.watch).</p>
+          </div>
+        </div>
+        <form id="manualForm" class="form">
+          <label class="field">
+            <span>Video URL</span>
+            <input type="url" name="url" placeholder="https://www.youtube.com/watch?v=..." required />
+          </label>
+          <div class="form-row">
+            <label class="field">
+              <span>Quality</span>
+              <select name="quality">
+                <option value="best" selected>Best available</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
+              </select>
+            </label>
+            <div class="field field-note">
+              <span>Behavior</span>
+              <p id="manualBehavior">In dev, manual downloads are saved locally.</p>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="field">
+              <span>Earnon account</span>
+              <select name="earnon_account_id" id="manualEarnonAccount">
+                <option value="">Choose an Earnon account…</option>
+                <option value="none">Do not post to Earnon</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Earnon destination</span>
+              <select name="earnon_destination" id="manualEarnonDestination">
+                <option value="feed" selected>Feed</option>
+                <option value="show-off">Show-off (Reels)</option>
+                <option value="story">Story (24h)</option>
+              </select>
+            </label>
+          </div>
+          <p class="form-hint" id="manualEarnonHint">Manual downloads only post to Earnon when you pick an Earnon account above.</p>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit" id="manualBtn">Download now</button>
+            <p class="form-hint">This may take a while for large videos.</p>
+          </div>
+        </form>
+        <div id="manualMsg" class="msg" role="status" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <section class="panel panel-table" id="earnonPanel">
+      <div class="panel-head row">
+        <div>
+          <p class="panel-kicker">Cross-posting</p>
+          <h2>Earnon integration</h2>
+          <p class="panel-sub">Save Earnon users, link them to YouTube channels, and post each video to Feed, Show-off (Reels), or Story.</p>
+        </div>
+        <div class="panel-head-actions earnon-head-actions">
+          <label class="switch-label" for="earnonEnabled">
+            <input type="checkbox" id="earnonEnabled" />
+            <span>Auto-post new channel videos</span>
+          </label>
+          <button class="btn btn-small btn-ghost js-open-earnon-queue" type="button">
+            Earnon queue <span class="count-pill" id="earnonQueueCount">0</span>
+          </button>
+        </div>
+      </div>
+
+      <form id="earnonSettingsForm" class="form earnon-settings-form">
+        <div class="form-row form-row-3">
+          <label class="field">
+            <span>Earnon environment</span>
+            <select name="env_mode" id="earnonEnvMode">
+              <option value="auto">Auto (from server APP_ENV)</option>
+              <option value="dev">Development (dev.earnon.ai)</option>
+              <option value="prod">Production (earnon.ai)</option>
+              <option value="local">Local Laravel (127.0.0.1)</option>
+              <option value="custom">Custom API URL</option>
+            </select>
+          </label>
+          <label class="field" id="earnonLocalUrlWrap" hidden>
+            <span>Local API base URL</span>
+            <input type="url" name="local_base_url" id="earnonLocalBaseUrl" placeholder="http://127.0.0.1:8000/api" />
+          </label>
+          <label class="field" id="earnonCustomUrlWrap" hidden>
+            <span>Custom API base URL</span>
+            <input type="url" name="custom_base_url" id="earnonCustomBaseUrl" placeholder="https://example.com/api" />
+          </label>
+          <label class="field">
+            <span>Max upload attempts</span>
+            <input type="number" name="max_attempts" id="earnonMaxAttempts" min="1" max="20" value="5" />
+          </label>
+        </div>
+        <div class="resolved-url-line">
+          <span>API endpoint:</span>
+          <code id="earnonResolvedUrl">—</code>
+          <span class="muted" id="earnonAppEnvNote"></span>
+        </div>
+        <label class="field">
+          <span>Caption template</span>
+          <textarea name="caption_template" id="earnonCaptionTemplate" rows="2" maxlength="1000" placeholder="{title}&#10;&#10;{video_url}"></textarea>
+        </label>
+        <p class="form-hint">Placeholders: <code>{title}</code>, <code>{video_url}</code>, <code>{channel}</code>. Captions are trimmed to 500 characters (keeping the video URL).</p>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="saveEarnonSettingsBtn">Save Earnon settings</button>
+          <p class="form-hint">Master auto-post only posts for channels explicitly mapped below. Existing downloads are never auto-backfilled.</p>
+        </div>
+        <div id="earnonSettingsMsg" class="msg" role="status" aria-live="polite"></div>
+      </form>
+
+      <div class="earnon-users-section">
+        <div class="earnon-subhead">
+          <div>
+            <h3>Saved Earnon users</h3>
+            <p class="panel-sub">Each mapping stores one Earnon user and its default destination. Passwords are encrypted and never displayed.</p>
+          </div>
+          <button class="btn btn-soft" type="button" id="addEarnonUserBtn">+ Add Earnon user</button>
+        </div>
+        <div class="earnon-users-grid" id="earnonUsersList">
+          <p class="muted">Loading Earnon users…</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel panel-table" id="accountsPanel">
+      <div class="panel-head row">
+        <div>
+          <p class="panel-kicker">Sources</p>
+          <h2>Monitored accounts</h2>
+        </div>
+        <div class="panel-head-actions">
+          <span class="count-pill" id="accountsCount">0</span>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Handle</th>
+              <th>Quality</th>
+              <th>Interval</th>
+              <th>Status</th>
+              <th>Last checked</th>
+              <th>Downloads</th>
+              <th>Earnon</th>
+              <th class="right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="accountsBody">
+            <tr><td colspan="8" class="empty">No accounts yet. Add a channel above.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pager" id="accountsPager"></div>
+    </section>
+
+    <section class="panel panel-table" id="downloadsPanel">
+      <div class="panel-head row">
+        <div>
+          <p class="panel-kicker">History</p>
+          <h2>Recent downloads</h2>
+        </div>
+        <div class="panel-head-actions earnon-head-actions">
+          <button class="btn btn-small btn-ghost js-open-earnon-queue" type="button">Earnon queue</button>
+          <span class="count-pill" id="downloadsCount" title="Total matching downloads">0</span>
+        </div>
+      </div>
+      <div class="table-toolbar">
+        <div class="toolbar-filters">
+          <input type="search" id="downloadSearch" class="input-filter search-input" placeholder="Search title or URL…" aria-label="Search downloads" autocomplete="off" />
+          <select id="downloadStatus" class="input-filter select-filter" aria-label="Filter downloads by status">
+            <option value="">All statuses</option>
+            <option value="downloaded">Downloaded</option>
+            <option value="queued">Queued</option>
+            <option value="failed">Failed</option>
+            <option value="s3_failed">S3 failed</option>
+          </select>
+        </div>
+        <button class="btn btn-small btn-ghost" id="clearDownloadFilters" type="button" hidden>Clear filters</button>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="downloadsTable">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Source</th>
+              <th>Quality</th>
+              <th>Status</th>
+              <th>Storage</th>
+              <th>Size</th>
+              <th>Created</th>
+              <th>Earnon</th>
+              <th class="right">Link</th>
+            </tr>
+          </thead>
+          <tbody id="downloadsBody">
+            <tr><td colspan="9" class="empty">No downloads yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pager" id="downloadsPager"></div>
+    </section>
+
+    <section class="panel panel-table" id="activitiesPanel">
+      <div class="panel-head row">
+        <div>
+          <p class="panel-kicker">Audit trail</p>
+          <h2>Recent activity</h2>
+        </div>
+        <div class="panel-head-actions">
+          <span class="count-pill" id="activitiesCount" title="Total matching activity events">0</span>
+        </div>
+      </div>
+      <div class="table-toolbar">
+        <div class="toolbar-filters">
+          <input type="search" id="activitySearch" class="input-filter search-input" placeholder="Search activity message…" aria-label="Search activity" autocomplete="off" />
+          <select id="activityStatus" class="input-filter select-filter" aria-label="Filter activity by status">
+            <option value="">All statuses</option>
+            <option value="success">Success</option>
+            <option value="started">Started</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+        <button class="btn btn-small btn-ghost" id="clearActivityFilters" type="button" hidden>Clear filters</button>
+      </div>
+      <div class="table-wrap">
+        <table class="table table-compact" id="activitiesTable">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Event</th>
+              <th>Status</th>
+              <th>Account</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody id="activitiesBody">
+            <tr><td colspan="5" class="empty">No activity yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pager" id="activitiesPager"></div>
+    </section>
+
+    <footer class="footer">
+      <span>Autopost Downloader</span>
+      <span class="muted" id="footerMeta">API-backed dashboard</span>
+    </footer>
+  </div>
+
+  <!-- Earnon user mapping modal -->
+  <div class="modal-backdrop" id="earnonUserModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="earnonUserModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="earnonUserModalTitle">Add Earnon user</h3>
+          <p class="panel-sub">Verify credentials with Earnon and fetch profile &amp; posting eligibility before saving.</p>
+        </div>
+        <button class="btn btn-small btn-ghost modal-close-btn" type="button" data-close-modal="earnonUserModal" aria-label="Close dialog">✕</button>
+      </div>
+      <form id="earnonUserForm" class="form modal-body">
+        <input type="hidden" name="earnon_account_id" id="earnonMapId" value="" />
+        <label class="field">
+          <span>Linked YouTube channel (for auto-post)</span>
+          <select name="account_id" id="earnonMapChannelSelect">
+            <option value="">None — standalone / manual use only</option>
+          </select>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Earnon email</span>
+            <input type="email" name="email" id="earnonMapEmail" placeholder="user@example.com" required autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Earnon password</span>
+            <input type="password" name="password" id="earnonMapPassword" placeholder="Enter Earnon password" autocomplete="new-password" />
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Default destination (one per post)</span>
+          <div class="radio-cards" role="radiogroup" aria-label="Default Earnon destination">
+            <label class="radio-card"><input type="radio" name="destination" value="feed" checked /> <span><strong>Feed</strong><small>Standard video post</small></span></label>
+            <label class="radio-card"><input type="radio" name="destination" value="show-off" /> <span><strong>Show-off</strong><small>Reels / short video</small></span></label>
+            <label class="radio-card"><input type="radio" name="destination" value="story" /> <span><strong>Story</strong><small>Expires in 24 hours</small></span></label>
+          </div>
+        </div>
+
+        <details class="advanced-details" id="earnonAdvanced">
+          <summary>Advanced options (Earnon channel, price, adult flag)</summary>
+          <div class="advanced-body">
+            <div class="field">
+              <span>Earnon channel (optional)</span>
+              <div class="inline-field-row">
+                <select name="channel_id" id="earnonChannelIdSelect" class="grow-select">
+                  <option value="">No specific channel</option>
+                </select>
+                <button class="btn btn-small btn-ghost" type="button" id="loadEarnonChannelsBtn">Load channels</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="field">
+                <span>Price (USD, 0 = free)</span>
+                <input type="number" name="price" id="earnonMapPrice" min="0" max="1000000" step="0.01" value="0" />
+              </label>
+              <div class="field checkbox-stack">
+                <label class="check-label"><input type="checkbox" name="is_adult" id="earnonMapIsAdult" /> <span>Mark as adult content</span></label>
+                <label class="check-label"><input type="checkbox" name="active" id="earnonMapActive" checked /> <span>Enable auto-post for this mapping</span></label>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <div id="earnonUserModalMsg" class="msg" role="status" aria-live="polite"></div>
+        <div id="earnonUserResultCard" class="earnon-result-card" hidden></div>
+
+        <div class="form-actions modal-actions">
+          <button class="btn btn-primary" type="submit" id="saveEarnonUserBtn">Save &amp; Fetch User</button>
+          <button class="btn btn-ghost" type="button" id="testEarnonConnectionBtn" disabled title="Save the Earnon user first, then test connection">Test connection</button>
+          <button class="btn btn-ghost" type="button" data-close-modal="earnonUserModal">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Post a specific download to Earnon -->
+  <div class="modal-backdrop" id="earnonPostModal" hidden>
+    <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-labelledby="earnonPostModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="earnonPostModalTitle">Post to Earnon</h3>
+          <p class="panel-sub" id="earnonPostDownloadLabel"></p>
+        </div>
+        <button class="btn btn-small btn-ghost modal-close-btn" type="button" data-close-modal="earnonPostModal" aria-label="Close dialog">✕</button>
+      </div>
+      <form id="earnonPostForm" class="form modal-body">
+        <input type="hidden" id="earnonPostDownloadId" value="" />
+        <label class="field">
+          <span>Earnon account</span>
+          <select id="earnonPostAccountSelect" required></select>
+        </label>
+        <div class="field">
+          <span>Destination (choose one)</span>
+          <div class="radio-cards" role="radiogroup" aria-label="Post destination">
+            <label class="radio-card"><input type="radio" name="post_destination" value="feed" checked /> <span><strong>Feed</strong><small>Video post</small></span></label>
+            <label class="radio-card"><input type="radio" name="post_destination" value="show-off" /> <span><strong>Show-off</strong><small>Reels</small></span></label>
+            <label class="radio-card"><input type="radio" name="post_destination" value="story" /> <span><strong>Story</strong><small>24 hours</small></span></label>
+          </div>
+        </div>
+        <div id="earnonPostMsg" class="msg" role="status" aria-live="polite"></div>
+        <div class="form-actions modal-actions">
+          <button class="btn btn-primary" type="submit" id="confirmEarnonPostBtn">Post to Earnon</button>
+          <button class="btn btn-danger" type="button" id="forceEarnonPostBtn" hidden>Post anyway (duplicate)</button>
+          <button class="btn btn-ghost" type="button" data-close-modal="earnonPostModal">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Earnon queue modal -->
+  <div class="modal-backdrop" id="earnonQueueModal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="earnonQueueModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="earnonQueueModalTitle">Earnon posting queue</h3>
+          <p class="panel-sub">Track uploads, cooldowns, retries, and published Earnon posts.</p>
+        </div>
+        <button class="btn btn-small btn-ghost modal-close-btn" type="button" data-close-modal="earnonQueueModal" aria-label="Close dialog">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="table-toolbar">
+          <div class="toolbar-filters">
+            <select id="earnonQueueStatus" class="input-filter select-filter" aria-label="Filter queue by status">
+              <option value="">All statuses</option>
+              <option value="active">Active (queued/uploading/retry)</option>
+              <option value="queued">Queued</option>
+              <option value="uploading">Uploading</option>
+              <option value="retry">Retry / deferred</option>
+              <option value="posted">Posted</option>
+              <option value="failed">Failed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <select id="earnonQueueDestination" class="input-filter select-filter" aria-label="Filter queue by destination">
+              <option value="">All destinations</option>
+              <option value="feed">Feed</option>
+              <option value="show-off">Show-off</option>
+              <option value="story">Story</option>
+            </select>
+          </div>
+          <button class="btn btn-small btn-ghost" type="button" id="refreshEarnonQueueBtn">Refresh queue</button>
+        </div>
+        <div class="table-wrap modal-table-wrap">
+          <table class="table table-compact">
+            <thead>
+              <tr>
+                <th>Job</th>
+                <th>Video</th>
+                <th>Earnon user</th>
+                <th>Dest</th>
+                <th>Status</th>
+                <th>Next run / info</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="earnonQueueBody">
+              <tr><td colspan="7" class="empty">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pager" id="earnonQueuePager"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js?v=3"></script>
+</body>
+</html>

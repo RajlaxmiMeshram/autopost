@@ -1,0 +1,15 @@
+# Environment: development/dev/local/test = local storage, production/prod = S3 storage
+APP_ENV=development
+
+# S3 storage (required when APP_ENV=production). Ignored for local storage in dev.
+S3_BUCKET=
+AWS_DEFAULT_REGION=ap-south-1
+
+# AWS credentials (needed when APP_ENV=production, unless using IAM role/profile)
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+# AWS_SESSION_TOKEN=
+
+# App behavior
+# true = delete local MP4 after successful S3 upload; false = keep local copy
+DELETE_LOCAL_AFTER_UPLOAD=true

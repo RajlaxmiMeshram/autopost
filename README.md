@@ -18,6 +18,7 @@ Small Flask service that monitors YouTube channels and downloads new videos as M
 - `earnon_client.py` - Earnon HTTP client (`urllib3`, token cache, 401 refresh, error scrubbing, multipart & store calls)
 - `earnon_store.py` - Earnon SQLite tables (`earnon_settings`, `earnon_accounts`, `earnon_jobs`), settings, caption rendering, queue helpers
 - `earnon_worker.py` - background Earnon upload/post queue worker (S3 multipart resume, eligibility checks, cooldown/daily-limit deferrals, ambiguity recovery)
+- `earnon_thumbnail.py` - picks the best video frame as the thumbnail (`ffmpeg`)
 - `earnon_routes.py` - `/earnon/*` JSON API endpoints
 - `templates/index.html` - web UI page (served at `/`)
 - `static/style.css`, `static/app.js` - UI styles and browser logic
@@ -210,7 +211,9 @@ curl -X POST http://localhost:5000/download \
 
 Earnon integration is **opt-in and OFF by default**:
 - Existing downloads are never auto-backfilled.
-- The master switch (**Auto-post new channel videos**) defaults to OFF and no requests are sent to Earnon on startup or page load.
+- The master switch (**Auto-post new channel videos**) starts OFF and turns ON when you link a YouTube channel to an Earnon user (with auto-post enabled for that mapping). The channel is then checked immediately. Turn the switch off to stop auto-posting for every channel.
+- Pausing a channel stops its checks and holds its queued auto-posts until you resume it; resuming also checks the channel immediately; removing a channel cancels them. Manual posts are not affected.
+- No requests are sent to Earnon on startup or page load.
 - Nothing is auto-posted for unmapped YouTube channels or unmapped manual downloads.
 
 ### Portal workflow
@@ -231,6 +234,7 @@ Earnon integration is **opt-in and OFF by default**:
 
 ### How posting works
 - Multipart upload to Earnon's S3: `init` (`post_type`: `"post"` for Feed/Story, `"show-off"` for Show-off) → presigned PUT per part (fresh URL per part, `ETag` quotes stripped) → `complete` returns `attachmentID`. Progress (`uploadId`, `key`, completed parts, `attachment_id`) is checkpointed in SQLite so retries resume instead of re-uploading, and never call `complete` twice once `attachment_id` exists. Videos already in S3 are streamed via ranged `GetObject`; local files are read from disk.
+- **Thumbnails**: before a Feed or Show-off post is created, 6 evenly spaced frames are taken with `ffmpeg`, the clearest one is chosen automatically and uploaded to Earnon as the video's thumbnail. If this fails the job retries; it is not posted without a thumbnail. Stories are posted without one.
 - Store endpoints (Bearer token, one automatic token refresh on HTTP 401):
   - `feed` → `POST /v1/posts/store/post` (`content_type: "video"`, `attachments: [{attachmentID}]`)
   - `show-off` → `POST /v1/posts/store/show-off` (`content_type: "show-off"`, `attachmentID`)

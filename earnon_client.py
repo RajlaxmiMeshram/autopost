@@ -520,8 +520,8 @@ class EarnonClient:
             raise EarnonApiError("Presign response did not include a url.", code="upstream", retryable=True)
         return str(url)
 
-    def upload_part(self, presigned_url, data_bytes):
-        headers = {"Content-Type": "video/mp4"}
+    def upload_part(self, presigned_url, data_bytes, content_type="video/mp4"):
+        headers = {"Content-Type": content_type}
         try:
             status, resp_headers, _ = self._send("PUT", presigned_url, headers, data_bytes, UPLOAD_TIMEOUT)
         except EarnonApiError as exc:
@@ -560,6 +560,33 @@ class EarnonClient:
         if not att_id:
             raise EarnonApiError("Multipart completion did not return attachmentID.", code="upstream", retryable=True)
         return str(att_id)
+
+    def upload_thumbnail(self, attachment_id, jpeg_bytes):
+        """Attach a JPEG thumbnail to an uploaded video. Safe to repeat."""
+        target = f"{quote(str(attachment_id), safe='')}/thumbnail"
+        # Earnon looks the image up as thumbnails/<attachmentID>.jpg next to the video.
+        init = self._request(
+            "POST",
+            f"/v1/s3/multipart/init-video-preview-or-thumbnail/{target}",
+            json_body={"name": f"{attachment_id}.jpg", "type": "image/jpeg"},
+            use_auth=True,
+        )
+        upload_id = init.get("uploadId") if isinstance(init, dict) else None
+        key = init.get("key") if isinstance(init, dict) else None
+        if not upload_id or not key:
+            raise EarnonApiError("Thumbnail upload could not be started.", code="upstream", retryable=True)
+
+        etag = self.upload_part(self.presign_part(upload_id, key, 1), jpeg_bytes, content_type="image/jpeg")
+        done = self._request(
+            "POST",
+            f"/v1/s3/multipart/complete-video-preview-or-thumbnail/{target}",
+            json_body={"uploadId": upload_id, "key": key, "parts": [{"ETag": etag, "PartNumber": 1}]},
+            use_auth=True,
+            timeout=COMPLETE_TIMEOUT,
+        )
+        if not isinstance(done, dict) or done.get("success") is not True:
+            raise EarnonApiError("Earnon did not confirm the thumbnail upload.", code="upstream", retryable=True)
+        return str(key)
 
     def _store_request(self, path, payload):
         body = self._request("POST", path, json_body=payload, use_auth=True, timeout=STORE_TIMEOUT)

@@ -193,6 +193,7 @@ def initialize_earnon_database(conn):
             upload_key TEXT,
             parts_json TEXT NOT NULL DEFAULT '{}',
             attachment_id TEXT,
+            thumbnail_key TEXT,
             earnon_post_id INTEGER,
             post_url TEXT,
             post_status TEXT,
@@ -209,6 +210,11 @@ def initialize_earnon_database(conn):
             posted_at TEXT
         )
     """)
+
+    # Migration for databases created before thumbnails were added.
+    job_columns = {r["name"] for r in conn.execute("PRAGMA table_info(earnon_jobs)").fetchall()}
+    if "thumbnail_key" not in job_columns:
+        conn.execute("ALTER TABLE earnon_jobs ADD COLUMN thumbnail_key TEXT")
 
     statements = (
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_earnon_accounts_channel "
@@ -962,6 +968,18 @@ def cancel_job(job_id):
         metadata={"earnon_job_id": job_id},
     )
     return serialize_job(dict(fresh))
+
+
+def cancel_auto_jobs_for_channel(account_id, conn):
+    """Cancel unfinished auto-posts of a channel that is being removed."""
+    placeholders = ",".join("?" for _ in ACTIVE_JOB_STATUSES)
+    conn.execute(f"""
+        UPDATE earnon_jobs
+        SET status = 'cancelled', next_retry_at = NULL, locked_at = NULL,
+            result_note = 'Cancelled because the channel was removed.', updated_at = ?
+        WHERE source = 'auto' AND status IN ({placeholders})
+          AND download_id IN (SELECT id FROM downloads WHERE account_id = ?)
+    """, (now_iso(), *ACTIVE_JOB_STATUSES, account_id))
 
 
 def _download_account_id(download_id):

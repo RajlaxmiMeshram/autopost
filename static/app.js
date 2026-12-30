@@ -434,7 +434,7 @@
           <td>${statusHtml}</td>
           <td title="${escapeHtml(a.last_checked || "")}">${relativeTime(a.last_checked)}</td>
           <td>${formatNum(a.total_downloads)}</td>
-          <td>${renderAccountEarnonCell(a.id)}</td>
+          <td>${renderAccountEarnonCell(a.id, active)}</td>
           <td class="right">
             <div class="actions">
               <button class="btn btn-small btn-soft" data-action="toggle" data-id="${a.id}">${active ? "Pause" : "Resume"}</button>
@@ -807,14 +807,43 @@
     return EARNON_DEST_LABELS[dest] || dest || "Feed";
   }
 
-  function formatDuration(seconds) {
-    const s = Math.max(0, Math.round(Number(seconds) || 0));
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    if (m < 60) return `${m}m ${s % 60 ? (s % 60) + "s" : ""}`.trim();
-    const h = Math.floor(m / 60);
-    return `${h}h ${m % 60 ? (m % 60) + "m" : ""}`.trim();
+  // Live countdowns: the server sends seconds left; the browser ticks them down.
+  // The due time is remembered per job so table refreshes don't make it jump.
+  const countdownDue = new Map();
+
+  function countdownText(dueAt) {
+    const s = Math.ceil((dueAt - Date.now()) / 1000);
+    if (s <= 0) return "checking…";
+    const pad = (n) => String(n).padStart(2, "0");
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (h) return `${h}h ${pad(m)}m ${pad(s % 60)}s`;
+    return m ? `${m}m ${pad(s % 60)}s` : `${s}s`;
   }
+
+  function countdownHtml(job) {
+    const saved = countdownDue.get(job.id);
+    let dueAt = saved && saved.key === job.next_retry_at ? saved.dueAt : null;
+    if (dueAt === null) {
+      dueAt = Date.now() + Number(job.retry_in_seconds || 0) * 1000;
+      countdownDue.set(job.id, { key: job.next_retry_at, dueAt });
+    }
+    return `<span class="countdown" data-due="${dueAt}">${countdownText(dueAt)}</span>`;
+  }
+
+  setInterval(() => {
+    let reachedZero = false;
+    document.querySelectorAll(".countdown[data-due]").forEach((node) => {
+      const text = countdownText(Number(node.dataset.due));
+      if (node.textContent === text) return;
+      node.textContent = text;
+      if (text === "checking…") reachedZero = true;
+    });
+    if (reachedZero) {
+      refreshEarnonStatuses();
+      if (!el("earnonQueueModal").hidden) loadEarnonQueue();
+    }
+  }, 1000);
 
   function avatarHtml(m) {
     const name = m.earnon_name || m.earnon_username || m.email || "?";
@@ -967,6 +996,7 @@
       });
       state.earnonSettings = res.settings;
       renderManualEarnonHint();
+      if (state.lastAccountsPayload) renderAccounts(state.lastAccountsPayload);
       toast(enabled ? "Auto-post to Earnon enabled for mapped channels." : "Auto-post to Earnon disabled.");
     } catch (err) {
       e.target.checked = !enabled;
@@ -1152,7 +1182,7 @@
 
   // -------------------- Table Earnon cells & status --------------------
 
-  function renderAccountEarnonCell(ytAccountId) {
+  function renderAccountEarnonCell(ytAccountId, channelActive) {
     const mappings = state.earnonAccounts.filter((m) => Number(m.account_id) === Number(ytAccountId));
     if (!mappings.length) {
       return `
@@ -1164,13 +1194,18 @@
     const m = mappings[0];
     const uname = m.earnon_username ? "@" + m.earnon_username : m.email;
     const creatorBlocked = String(m.eligibility_note || "").includes("NOT_A_CREATOR");
+    const masterOn = !!(state.earnonSettings && state.earnonSettings.enabled);
+    let autoText = "auto ON";
+    if (!m.active) autoText = "auto OFF";
+    else if (!masterOn) autoText = "auto OFF (main switch is off)";
+    else if (!channelActive) autoText = "auto paused";
     const statusBadgeHtml = m.can_post === true
       ? `<span class="badge ok">Can post</span>`
       : (creatorBlocked ? `<span class="badge err">Creator req.</span>` : `<span class="badge warn">${m.active ? "Check" : "Paused"}</span>`);
     return `
       <div class="handle-cell" style="min-width:135px">
         <strong>${escapeHtml(uname)}</strong>
-        <span class="sub">${escapeHtml(destLabel(m.destination))} · ${m.active ? "auto ON" : "auto OFF"}</span>
+        <span class="sub">${escapeHtml(destLabel(m.destination))} · ${autoText}</span>
         <div class="actions" style="justify-content:flex-start;margin-top:4px">
           <button class="btn btn-small btn-soft" type="button" data-action="map-earnon" data-id="${ytAccountId}" data-earnon-id="${m.id}">Configure</button>
           ${statusBadgeHtml}
@@ -1194,12 +1229,12 @@
     }
     if (status === "retry") {
       if (job.defer_reason === "cooldown" || job.display_status === "cooldown") {
-        return `<span class="badge warn" title="Waiting for Earnon cooldown">Cooldown ${formatDuration(job.retry_in_seconds)}</span>`;
+        return `<span class="badge warn" title="Waiting for Earnon cooldown">Cooldown ${countdownHtml(job)}</span>`;
       }
       if (job.defer_reason === "daily_limit" || job.display_status === "daily_limit") {
-        return `<span class="badge warn" title="Earnon daily limit reached">Daily limit (${formatDuration(job.retry_in_seconds)})</span>`;
+        return `<span class="badge warn" title="Earnon daily limit reached">Daily limit ${countdownHtml(job)}</span>`;
       }
-      return `<span class="badge warn" title="${escapeHtml(job.last_error || "")}">Retry ${job.attempts}/${job.max_attempts}</span>`;
+      return `<span class="badge warn" title="${escapeHtml(job.last_error || "")}">Retry ${job.attempts}/${job.max_attempts} ${countdownHtml(job)}</span>`;
     }
     if (status === "failed") return `<span class="badge err" title="${escapeHtml(job.last_error || job.result_note || "Failed")}">Failed</span>`;
     if (status === "cancelled") return `<span class="badge" title="Cancelled">Cancelled</span>`;
@@ -1336,12 +1371,89 @@
     syncRadioCards(scope);
   }
 
+  function setEarnonPasswordVisible(visible) {
+    const btn = el("toggleEarnonPassword");
+    const label = visible ? "Hide password" : "Show password";
+    el("earnonMapPassword").type = visible ? "text" : "password";
+    btn.setAttribute("aria-pressed", String(visible));
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+  }
+
+  el("toggleEarnonPassword").addEventListener("click", () => {
+    setEarnonPasswordVisible(el("earnonMapPassword").type === "password");
+  });
+
+  // One entry per Earnon login. Prefers an unlinked row, so mapping links that
+  // row instead of making a second copy of the same user.
+  function savedEarnonUsers() {
+    const byEmail = new Map();
+    state.earnonAccounts.forEach((m) => {
+      const key = String(m.email || "").toLowerCase();
+      const known = byEmail.get(key);
+      if (!known || (known.account_id && !m.account_id)) byEmail.set(key, m);
+    });
+    return [...byEmail.values()];
+  }
+
+  function pickedSavedUser() {
+    if (el("earnonSavedUserField").hidden) return null;
+    const val = el("earnonSavedUserSelect").value;
+    return state.earnonAccounts.find((m) => String(m.id) === val) || null;
+  }
+
+  // Shows email/password only when a new login is being typed.
+  function syncSavedUserChoice() {
+    const choosing = !el("earnonSavedUserField").hidden;
+    const typing = !choosing || el("earnonSavedUserSelect").value === "new";
+    el("earnonCredentialsRow").hidden = !typing;
+    el("earnonMapEmail").required = typing;
+    el("saveEarnonUserBtn").textContent = typing ? "Save & Fetch User" : "Map user";
+
+    const m = pickedSavedUser();
+    if (choosing) {
+      setRadioValue(el("earnonUserForm"), "destination", (m && m.destination) || "feed");
+      el("earnonMapPrice").value = (m && m.price) || 0;
+      el("earnonMapIsAdult").checked = !!(m && m.is_adult);
+      earnonChannelsSeq++;
+      setEarnonChannelIdOptions(m ? m.channel_id : null, []);
+      el("testEarnonConnectionBtn").disabled = !m;
+      el("testEarnonConnectionBtn").title = m
+        ? "Sign in with saved credentials and refresh profile"
+        : "Save the Earnon user first, then test connection";
+    }
+    el("earnonUserResultCard").innerHTML = m ? renderUserResultCard(m) : "";
+    el("earnonUserResultCard").hidden = !m;
+  }
+
+  function showSavedUserPicker(ytAccountId) {
+    const users = savedEarnonUsers();
+    const select = el("earnonSavedUserSelect");
+    const opts = [`<option value="">Choose a saved user…</option>`];
+    users.forEach((m) => {
+      const name = m.earnon_username ? `@${String(m.earnon_username).replace(/^@/, "")} (${m.email})` : m.email;
+      opts.push(`<option value="${m.id}">${escapeHtml(name)}</option>`);
+    });
+    opts.push(`<option value="new">+ Add a new Earnon user</option>`);
+    select.innerHTML = opts.join("");
+    select.value = !ytAccountId || !users.length ? "new" : (users.length === 1 ? String(users[0].id) : "");
+    el("earnonSavedUserField").hidden = !users.length;
+    syncSavedUserChoice();
+  }
+
+  el("earnonSavedUserSelect").addEventListener("change", () => {
+    clearMsg("earnonUserModalMsg");
+    syncSavedUserChoice();
+    if (el("earnonSavedUserSelect").value === "new") el("earnonMapEmail").focus();
+  });
+
   async function openEarnonUserModal({ ytAccountId = null, earnonId = null } = {}) {
     if (!state.earnonAccounts.length) {
       try { await loadEarnonData({ silent: true }); } catch (_) {}
     }
     const form = el("earnonUserForm");
     form.reset();
+    setEarnonPasswordVisible(false);
     clearMsg("earnonUserModalMsg");
     el("earnonUserResultCard").hidden = true;
     el("earnonUserResultCard").innerHTML = "";
@@ -1356,6 +1468,10 @@
     setEarnonChannelIdOptions(null, []);
 
     await loadEarnonChannelOptionsIntoModal(ytAccountId || null);
+
+    el("earnonSavedUserField").hidden = true;
+    syncSavedUserChoice();
+    el("earnonUserModalSub").textContent = "Verify credentials with Earnon and fetch profile & posting eligibility before saving.";
 
     const m = earnonId ? state.earnonAccounts.find((a) => Number(a.id) === Number(earnonId)) : null;
     if (m) {
@@ -1382,20 +1498,26 @@
       return;
     }
 
-    el("earnonUserModalTitle").textContent = "Add Earnon user";
+    el("earnonUserModalTitle").textContent = ytAccountId ? "Map Earnon user" : "Add Earnon user";
+    if (ytAccountId) {
+      el("earnonUserModalSub").textContent = "Choose which Earnon user this YouTube channel posts to.";
+    }
     el("testEarnonConnectionBtn").disabled = true;
     el("testEarnonConnectionBtn").title = "Save the Earnon user first, then test connection";
+    showSavedUserPicker(ytAccountId);
     openModal("earnonUserModal");
-    el("earnonMapEmail").focus();
+    (el("earnonCredentialsRow").hidden ? el("earnonSavedUserSelect") : el("earnonMapEmail")).focus();
   }
 
   el("addEarnonUserBtn").addEventListener("click", () => openEarnonUserModal({}));
   el("loadEarnonChannelsBtn").addEventListener("click", () => {
-    loadEarnonChannelsForSavedAccount(Number(el("earnonMapId").value) || null, { silent: false });
+    const picked = pickedSavedUser();
+    loadEarnonChannelsForSavedAccount(Number(el("earnonMapId").value) || (picked && picked.id) || null, { silent: false });
   });
 
   el("testEarnonConnectionBtn").addEventListener("click", async () => {
-    const id = Number(el("earnonMapId").value);
+    const picked = pickedSavedUser();
+    const id = Number(el("earnonMapId").value) || (picked && picked.id);
     if (!id) return;
     const btn = el("testEarnonConnectionBtn");
     btn.disabled = true;
@@ -1423,15 +1545,28 @@
   el("earnonUserForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     clearMsg("earnonUserModalMsg");
-    const id = Number(el("earnonMapId").value) || null;
-    const email = el("earnonMapEmail").value.trim();
-    const password = el("earnonMapPassword").value;
+    const saved = pickedSavedUser();
+    // An unlinked saved user is linked as is; one already used by another channel
+    // keeps that link and gets a second mapping with the same login.
+    const id = Number(el("earnonMapId").value) || (saved && !saved.account_id ? saved.id : null);
+    const email = saved ? saved.email : el("earnonMapEmail").value.trim();
+    const password = saved ? "" : el("earnonMapPassword").value;
 
+    if (!el("earnonSavedUserField").hidden && !el("earnonSavedUserSelect").value) {
+      setMsg("earnonUserModalMsg", "error", "Choose a saved Earnon user, or add a new one.");
+      el("earnonSavedUserSelect").focus();
+      return;
+    }
+    if (saved && !el("earnonMapChannelSelect").value) {
+      setMsg("earnonUserModalMsg", "error", "Choose the YouTube channel to map this user to.");
+      el("earnonMapChannelSelect").focus();
+      return;
+    }
     if (!email) {
       setMsg("earnonUserModalMsg", "error", "Enter the Earnon account email.");
       return;
     }
-    if (!id && !password) {
+    if (!id && !saved && !password) {
       setMsg("earnonUserModalMsg", "error", "Enter the Earnon account password.");
       el("earnonMapPassword").focus();
       return;
@@ -1451,6 +1586,7 @@
       active: el("earnonMapActive").checked
     };
     if (password) payload.password = password;
+    if (saved && !id) payload.saved_user_id = saved.id;
 
     const btn = el("saveEarnonUserBtn");
     btn.disabled = true;
@@ -1461,6 +1597,9 @@
         body: payload
       });
       setMsg("earnonUserModalMsg", "success", escapeHtml(res.message || "Earnon user saved."));
+      el("earnonSavedUserField").hidden = true;
+      syncSavedUserChoice();
+      el("earnonMapEmail").value = res.account.email;
       el("earnonMapPassword").value = "";
       el("earnonMapPassword").placeholder = "Leave blank to keep saved password";
       el("earnonMapId").value = res.account.id;
@@ -1478,7 +1617,7 @@
       setMsg("earnonUserModalMsg", "error", escapeHtml(err.message || "Could not save Earnon user.") + extra);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Save & Fetch User";
+      btn.textContent = el("earnonCredentialsRow").hidden ? "Map user" : "Save & Fetch User";
     }
   });
 
@@ -1607,7 +1746,7 @@
       } else {
         body.innerHTML = jobs.map((j) => {
           const info = j.status === "retry"
-            ? `${formatDuration(j.retry_in_seconds)} · ${j.result_note || j.last_error || ""}`
+            ? (j.result_note || j.last_error || "")
             : (j.status === "posted" ? formatTime(j.posted_at) : (j.last_error || j.result_note || ""));
           const actions = [];
           const inline = jobInlineActions(j);

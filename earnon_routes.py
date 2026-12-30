@@ -16,6 +16,7 @@ from earnon_store import (
     ACTIVE_JOB_STATUSES,
     DESTINATIONS,
     apply_user_snapshot,
+    cancel_job,
     get_account_row,
     get_jobs_for_downloads,
     get_raw_settings,
@@ -146,7 +147,8 @@ def _serialize_by_id(db, earnon_account_id):
         return serialize_account(d, youtube_handle=d.get("yt_handle"))
 
 
-def register_earnon_routes(app, db, parse_pagination, pagination_meta, clean_filter, log_activity, kick_worker=None):
+def register_earnon_routes(app, db, parse_pagination, pagination_meta, clean_filter, log_activity, kick_worker=None,
+                           start_channel_check=None):
     def _kick():
         if kick_worker is not None:
             try:
@@ -159,6 +161,14 @@ def register_earnon_routes(app, db, parse_pagination, pagination_meta, clean_fil
             log_activity(event_type, status, message, account_id=account_id, download_id=download_id, metadata=metadata)
         except Exception:
             pass
+
+    def _start_autopost(account_id):
+        """Linking a channel to an Earnon user starts auto-posting for it."""
+        if not public_settings().get("enabled"):
+            save_settings({"enabled": True})
+            _log("earnon_autopost_toggled", "success", "Earnon auto-posting enabled")
+        if start_channel_check is not None:
+            start_channel_check(account_id)
 
     # ------------------------------------------------------------------
     # Settings
@@ -236,8 +246,16 @@ def register_earnon_routes(app, db, parse_pagination, pagination_meta, clean_fil
     def earnon_create_account():
         try:
             data = request.get_json(silent=True) or {}
-            email = str(data.get("email") or "").strip()
-            password = data.get("password") or ""
+            if data.get("saved_user_id"):
+                # Reuse the login of an already saved Earnon user for another channel.
+                saved = get_account_row(int(data["saved_user_id"]))
+                if not saved:
+                    return jsonify({"success": False, "error": "Saved Earnon user was not found."}), 404
+                email = saved["email"]
+                password = decrypt_password(saved["password_enc"])
+            else:
+                email = str(data.get("email") or "").strip()
+                password = data.get("password") or ""
             if not email or "@" not in email:
                 raise ValueError("Enter a valid Earnon account email.")
             if not password or not str(password).strip():
@@ -327,10 +345,14 @@ def register_earnon_routes(app, db, parse_pagination, pagination_meta, clean_fil
                 account_id=account_id,
                 metadata={"earnon_account_id": new_id, "destination": dest, "source_account_id": account_id},
             )
+            autopost = account_id is not None and active
+            if autopost:
+                _start_autopost(account_id)
             return jsonify({
                 "success": True,
                 "account": item,
-                "message": f"Earnon user @{uname} verified and saved.",
+                "message": f"Earnon user @{uname} verified and saved."
+                           + (" Auto-posting is on for this channel." if autopost else ""),
             })
 
         except ValueError as exc:
@@ -444,10 +466,18 @@ def register_earnon_routes(app, db, parse_pagination, pagination_meta, clean_fil
                 account_id=account_id,
                 metadata={"earnon_account_id": earnon_account_id, "destination": dest},
             )
+            # Only when newly linked or re-enabled, so editing other fields never
+            # overrides a main switch that was turned off on purpose.
+            newly_on = account_id is not None and active and not (
+                existing["active"] and existing["account_id"] == account_id
+            )
+            if newly_on:
+                _start_autopost(account_id)
             return jsonify({
                 "success": True,
                 "account": item,
-                "message": f"Earnon user @{uname} verified and updated.",
+                "message": f"Earnon user @{uname} verified and updated."
+                           + (" Auto-posting is on for this channel." if newly_on else ""),
             })
 
         except ValueError as exc:

@@ -27,6 +27,7 @@ from earnon_store import (
     configure as configure_earnon_store,
     initialize_earnon_database,
     enqueue_after_download,
+    cancel_auto_jobs_for_channel,
     get_account_row as get_earnon_account_row,
 )
 from earnon_worker import (
@@ -962,7 +963,37 @@ def filter_unprocessed_videos(account_id, videos):
     return unprocessed
 
 
+_account_checks_guard = threading.Lock()
+_account_checks_running = set()
+
+
+def account_is_active(account_id):
+    with db() as conn:
+        row = conn.execute(
+            "SELECT active FROM accounts WHERE id = ?", (account_id,)
+        ).fetchone()
+    return bool(row and row["active"])
+
+
 def process_account(account):
+    """Check one channel; overlapping checks of the same channel are skipped."""
+
+    account_id = account["id"]
+
+    with _account_checks_guard:
+        if account_id in _account_checks_running:
+            logger.info("Check already running for account %s; skipped.", account_id)
+            return
+        _account_checks_running.add(account_id)
+
+    try:
+        _check_account(account)
+    finally:
+        with _account_checks_guard:
+            _account_checks_running.discard(account_id)
+
+
+def _check_account(account):
 
     account_id = account["id"]
 
@@ -981,6 +1012,17 @@ def process_account(account):
         new_videos = filter_unprocessed_videos(account_id, videos)
 
         for video in new_videos[:MAX_NEW_DOWNLOADS_PER_CHECK]:
+
+            # Pausing or removing the channel stops a check that is under way.
+            # last_checked stays unchanged so the rest is picked up after a resume.
+            if not account_is_active(account_id):
+                log_activity(
+                    "account_check_stopped",
+                    "success",
+                    f"Check stopped because {account['handle']} was paused or removed",
+                    account_id
+                )
+                return
 
             download_id = create_download_record(
                 account_id,
@@ -1249,6 +1291,11 @@ def toggle_account(account_id):
         account_id
     )
 
+    if new_status:
+        # Auto-posts held while the channel was paused can continue now.
+        _kick_earnon_worker()
+        _start_channel_check(account_id)
+
     return jsonify({
         "success": True,
         "active": new_status
@@ -1277,6 +1324,8 @@ def delete_account(account_id):
         conn.execute("""
             DELETE FROM accounts WHERE id = ?
         """, (account_id,))
+
+        cancel_auto_jobs_for_channel(account_id, conn)
 
         conn.commit()
 
@@ -1699,6 +1748,18 @@ def _kick_earnon_worker():
         ).start()
 
 
+def _start_channel_check(account_id):
+    """Check a newly mapped or resumed channel now, not at its next interval."""
+    if scheduler.running:
+        scheduler.add_job(
+            monitor_single_account,
+            args=[account_id],
+            trigger="date",
+            id=f"check_now_{account_id}",
+            replace_existing=True
+        )
+
+
 configure_earnon_store(db, log_activity, now_utc, app_env=lambda: APP_ENV)
 configure_earnon_worker(db, lambda: s3, lambda: S3_BUCKET, logger=logger)
 register_earnon_routes(
@@ -1709,6 +1770,7 @@ register_earnon_routes(
     clean_filter=clean_filter,
     log_activity=log_activity,
     kick_worker=_kick_earnon_worker,
+    start_channel_check=_start_channel_check,
 )
 
 

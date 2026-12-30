@@ -31,6 +31,7 @@ from earnon_client import (
     scrub_text,
 )
 from earnon_crypto import decrypt_password
+from earnon_thumbnail import ThumbnailError, create_thumbnail
 from earnon_store import (
     ACTIVE_JOB_STATUSES,
     DESTINATION_LABELS,
@@ -139,6 +140,27 @@ def _touch_heartbeat(job_id, extra=None):
             f"UPDATE earnon_jobs SET {assignments} WHERE id = ? AND status = 'uploading'",
             (*fields.values(), job_id),
         )
+
+
+# True for automatic jobs whose YouTube channel is paused. Manual posts are never held.
+_CHANNEL_PAUSED_SQL = """
+    earnon_jobs.source = 'auto' AND EXISTS (
+        SELECT 1 FROM downloads d JOIN accounts a ON a.id = d.account_id
+        WHERE d.id = earnon_jobs.download_id AND a.active = 0
+    )
+"""
+
+
+def _hold_if_paused(job_id):
+    """Return a claimed job to the queue if its channel was paused meanwhile."""
+    with _db() as c:
+        cur = c.execute(f"""
+            UPDATE earnon_jobs
+            SET status = 'queued', locked_at = NULL,
+                result_note = 'On hold: channel is paused.', updated_at = ?
+            WHERE id = ? AND status = 'uploading' AND {_CHANNEL_PAUSED_SQL}
+        """, (now_iso(), job_id))
+    return cur.rowcount > 0
 
 
 def _mark_cancelled(job_id):
@@ -345,10 +367,11 @@ def _claim_due_jobs(batch_size):
     now = now_iso()
     claimed = []
     with _db() as c:
-        rows = c.execute("""
+        rows = c.execute(f"""
             SELECT id FROM earnon_jobs
-            WHERE status = 'queued'
-               OR (status = 'retry' AND (next_retry_at IS NULL OR next_retry_at <= ?))
+            WHERE (status = 'queued'
+               OR (status = 'retry' AND (next_retry_at IS NULL OR next_retry_at <= ?)))
+              AND NOT ({_CHANNEL_PAUSED_SQL})
             ORDER BY id ASC
             LIMIT ?
         """, (now, int(batch_size))).fetchall()
@@ -554,7 +577,7 @@ def _process_job(job_id):
     lock_key = (job["earnon_base_url"], str(job.get("earnon_user_id") or mapping.get("earnon_user_id") or mapping["email"].lower()))
     user_lock = _user_lock(lock_key)
     with user_lock:
-        if not _is_uploading(job_id):
+        if not _is_uploading(job_id) or _hold_if_paused(job_id):
             return
         _touch_heartbeat(job_id)
         try:
@@ -664,6 +687,8 @@ def _run_pipeline(job, download, mapping):
 
     # --- Stage E: Create post on the chosen destination ---
     dest = job["destination"]
+    if dest in ("feed", "show-off") and not job.get("thumbnail_key"):
+        _add_thumbnail(client, job, download, attachment_id)
     if job.get("post_status") == "ambiguous_pending_check" and dest in ("feed", "show-off"):
         found_id = client.find_post_with_attachment(username, attachment_id, dest)
         if found_id:
@@ -673,7 +698,7 @@ def _run_pipeline(job, download, mapping):
             )
             return
 
-    if not _is_uploading(job_id):
+    if not _is_uploading(job_id) or _hold_if_paused(job_id):
         return
 
     caption = job.get("caption") or ""
@@ -722,6 +747,25 @@ def _run_pipeline(job, download, mapping):
         return
 
     _mark_posted(job_id, post_id, job["earnon_base_url"], username)
+
+
+def _add_thumbnail(client, job, download, attachment_id):
+    """Pick a video frame and attach it. On failure the job retries before posting."""
+    _touch_heartbeat(job["id"], {"result_note": "Creating thumbnail."})
+    source = _VideoSource(download)
+    if source.local_path is not None:
+        location = source.local_path
+    else:
+        location = source.s3_client.generate_presigned_url(
+            "get_object", Params={"Bucket": source.bucket, "Key": source.key}, ExpiresIn=900
+        )
+    try:
+        jpeg = create_thumbnail(location)
+    except ThumbnailError as exc:
+        raise EarnonApiError(str(exc), code="thumbnail", retryable=exc.retryable) from None
+
+    key = client.upload_thumbnail(attachment_id, jpeg)
+    _touch_heartbeat(job["id"], {"thumbnail_key": key, "result_note": "Thumbnail added."})
 
 
 def _defer_for_daily_limit(job_id, message):

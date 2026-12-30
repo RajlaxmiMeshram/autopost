@@ -12,7 +12,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from functools import lru_cache
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import boto3
 from botocore.exceptions import ClientError
@@ -489,6 +489,23 @@ def validate_video_url(url):
 
     if not allowed:
         raise ValueError("Unsupported video platform.")
+
+    # yt-dlp would download every video of a channel or playlist link.
+    if host == "youtu.be":
+        single = bool(parsed.path.strip("/"))
+    elif host == "youtube.com" or host.endswith(".youtube.com"):
+        single = (
+            (parsed.path.rstrip("/") == "/watch" and bool(parse_qs(parsed.query).get("v")))
+            or re.match(r"/(shorts|live|embed|v|clip)/[^/]+", parsed.path) is not None
+        )
+    else:
+        single = True
+
+    if not single:
+        raise ValueError(
+            "This link is a channel or playlist, not one video. Open the video and copy its own link. "
+            "To download from a channel, add it under Monitor a YouTube channel."
+        )
 
     return url.strip()
 
